@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Domino Paint - 壁破壊</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cannon.js/0.6.2/cannon.min.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #020205; font-family: 'Segoe UI', 'Meiryo', sans-serif; }
+        #ui {
+            position: absolute;
+            top: 20px; left: 20px;
+            color: #fff;
+            pointer-events: none;
+            text-shadow: 0 0 10px rgba(0,255,255,0.8);
+            z-index: 10;
+            display: none;
+        }
+        #energy-bar-container {
+            width: 200px; height: 10px;
+            background: rgba(255,255,255,0.1);
+            border: 1px solid #0ff;
+            border-radius: 5px;
+            margin-top: 5px;
+            overflow: hidden;
+        }
+        #energy-bar {
+            width: 100%; height: 100%;
+            background: #00f2fe;
+            transition: width 0.1s;
+        }
+        #controls-ui {
+            position: absolute;
+            top: 20px; right: 20px;
+            z-index: 100;
+            display: none;
+        }
+        .btn {
+            padding: 10px 20px;
+            font-size: 0.9rem;
+            cursor: pointer;
+            background: rgba(0, 242, 254, 0.2);
+            color: #00f2fe;
+            border: 1px solid #00f2fe;
+            border-radius: 20px;
+            font-weight: bold;
+            transition: 0.3s;
+            pointer-events: auto;
+        }
+        .btn:hover {
+            background: rgba(0, 242, 254, 0.5);
+            box-shadow: 0 0 15px #00f2fe;
+        }
+        
+        #start-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(45deg, #020205, #0a0a1a);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            z-index: 500;
+        }
+        .start-panel {
+            background: rgba(255, 255, 255, 0.05);
+            padding: 40px;
+            border-radius: 20px;
+            border: 1px solid rgba(0, 242, 254, 0.3);
+            text-align: center;
+            max-width: 500px;
+            backdrop-filter: blur(10px);
+        }
+        .start-btn {
+            padding: 15px 50px;
+            font-size: 1.5rem;
+            background: #00f2fe;
+            color: #000;
+            border: none;
+            border-radius: 40px;
+            cursor: pointer;
+            font-weight: bold;
+            margin-top: 30px;
+            transition: 0.3s;
+            letter-spacing: 2px;
+        }
+        .start-btn:hover { transform: scale(1.05); box-shadow: 0 0 30px #00f2fe; }
+        
+        .instruction-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            text-align: left;
+            margin-top: 20px;
+            font-size: 0.9rem;
+            color: #ccc;
+        }
+        .instruction-item b { color: #00f2fe; }
+
+        #game-over {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            z-index: 200;
+            backdrop-filter: blur(5px);
+        }
+        .replay-btn {
+            padding: 14px 45px;
+            font-size: 1.2rem;
+            cursor: pointer;
+            background: #00f2fe;
+            color: #000;
+            border: none;
+            border-radius: 30px;
+            margin-top: 20px;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+        #instructions-ingame {
+            position: absolute;
+            bottom: 20px; left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255,255,255,0.7);
+            background: rgba(0,0,0,0.7);
+            padding: 8px 20px;
+            border-radius: 40px;
+            font-size: 0.8rem;
+            pointer-events: none;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+<!-- Start Screen -->
+<div id="start-screen">
+    <div class="start-panel">
+        <h1 style="color: #00f2fe; margin-top: 0; font-size: 3rem; letter-spacing: 5px;">壁破壊</h1>
+        <p style="font-size: 1.1rem; border-bottom: 1px solid rgba(255,255,255,0.2); padding-bottom: 15px;">
+            低重力のふわふわ世界でターゲットを爆破！<br>ドミノを吹き飛ばしてハイスコアを狙え！
+        </p>
+        
+        <div class="instruction-grid">
+            <div class="instruction-item">
+                <b>[操作]</b><br>
+                左ドラッグ：照準操作<br>
+                左クリック：発射<br>
+                右ドラッグ：カメラ回転
+            </div>
+            <div class="instruction-item">
+                <b>[特殊]</b><br>
+                低重力設定により<br>破片が遠くまで飛びます！
+            </div>
+        </div>
+
+        <p style="margin-top: 25px; font-size: 0.95rem; color: #ff6600; font-weight: bold;">
+            💡 飽きたらリセットボタン連打してね
+        </p>
+
+        <button class="start-btn" onclick="startGame()">MISSION START</button>
+    </div>
+</div>
+
+<div id="ui">
+    <h2 style="margin:0; letter-spacing: 2px;">壁破壊</h2>
+    <p>SCORE: <span id="score">0</span> | COMBO: <span id="combo">0</span></p>
+    <div style="font-size: 0.8rem; opacity: 0.8;">ENERGY</div>
+    <div id="energy-bar-container"><div id="energy-bar"></div></div>
+</div>
+
+<div id="controls-ui">
+    <button class="btn" onclick="resetGame()">RESET ALL WALLS</button>
+</div>
+
+<div id="game-over">
+    <h1 style="color: #00f2fe; font-size: 3rem;">MISSION COMPLETE!</h1>
+    <p style="font-size: 1.5rem;">FINAL SCORE: <span id="final-score">0</span></p>
+    <button class="replay-btn" onclick="resetGame()">REPLAY</button>
+</div>
+
+<div id="instructions-ingame">
+    [左ドラッグ] 照準 | [左クリック] 発射 | [右ドラッグ] カメラ回転 | [WASD] 移動
+</div>
+
+<script>
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const scales = [261.63, 329.63, 392.00, 523.25, 587.33, 659.25, 783.99, 1046.50];
+
+    function playNote(index, type = 'sine', duration = 0.6) {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        const freq = scales[index % scales.length];
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playShootSound() {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.frequency.setValueAtTime(180, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(30, audioCtx.currentTime + 0.2);
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.2);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.2);
+    }
+
+    function playExplosionSound() {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.5);
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.5);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.5);
+    }
+
+    let scene, camera, renderer, world;
+    let cannonGroup, cannonMesh, aimPoint = new THREE.Vector2(0, 0);
+    let balls = [], ballBodies = [];
+    let canvasParts = [], canvasBodies = [];
+    let orbs = [];
+    
+    let score = 0;
+    let combo = 0;
+    let energy = 100;
+    let isGameOver = false;
+    let isStarted = false;
+
+    const keys = {};
+    let orbitAngleX = 0; 
+    let orbitAngleY = 0.35; 
+    let orbitDistance = 120; 
+    let isRightMouseDown = false;
+    let isLeftMouseDown = false;
+
+    const ROWS = 18; 
+    const COLS = 20; 
+    const SPACING = 2.4;
+    
+    const wallPositions = [
+        { x: 0, z: 0, angle: 0 },
+        { x: -70, z: -40, angle: Math.PI / 4 },
+        { x: 70, z: -40, angle: -Math.PI / 4 },
+        { x: 0, z: -80, angle: Math.PI / 2 }
+    ];
+
+    function init() {
+        scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x010103);
+        scene.fog = new THREE.Fog(0x010103, 50, 1000);
+
+        camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2500);
+        
+        renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        directionalLight.position.set(50, 150, 100);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        scene.add(directionalLight);
+
+        world = new CANNON.World();
+        // 重力を大幅に軽減 (デフォルト -25 -> -8)
+        world.gravity.set(0, -8, 0);
+        world.allowSleep = true;
+        const wallMat = new CANNON.Material("wall");
+        const groundMat = new CANNON.Material("ground");
+        world.addContactMaterial(new CANNON.ContactMaterial(wallMat, groundMat, { friction: 0.6, restitution: 0.1 }));
+
+        const ground = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshStandardMaterial({ color: 0x08080c }));
+        ground.rotation.x = -Math.PI/2;
+        ground.receiveShadow = true;
+        scene.add(ground);
+        
+        const grid = new THREE.GridHelper(2000, 100, 0x333333, 0x111111);
+        grid.position.y = 0.05;
+        scene.add(grid);
+
+        const groundBody = new CANNON.Body({ mass: 0, material: groundMat });
+        groundBody.addShape(new CANNON.Plane());
+        groundBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+        world.addBody(groundBody);
+
+        createBackgroundSpheres();
+        wallPositions.forEach(pos => createDominoWall(pos, wallMat));
+        createTargetOrbs();
+
+        cannonGroup = new THREE.Group();
+        const base = new THREE.Mesh(new THREE.BoxGeometry(5, 1.8, 5), new THREE.MeshStandardMaterial({color: 0x222222}));
+        const cannonGeometry = new THREE.CylinderGeometry(0.5, 0.8, 8, 16);
+        cannonGeometry.rotateX(Math.PI / 2);
+        cannonMesh = new THREE.Mesh(cannonGeometry, new THREE.MeshStandardMaterial({
+            color: 0x00f2fe, emissive: 0x00f2fe, emissiveIntensity: 0.5
+        }));
+        cannonMesh.position.y = 2.5;
+        cannonGroup.add(base);
+        cannonGroup.add(cannonMesh);
+        cannonGroup.position.set(0, 0.9, 150); 
+        scene.add(cannonGroup);
+
+        aimPoint.set(0, 0.1); 
+
+        window.addEventListener('mousedown', (e) => {
+            if (e.button === 2) isRightMouseDown = true;
+            else if (e.button === 0) isLeftMouseDown = true;
+        });
+        window.addEventListener('mouseup', (e) => {
+            if (e.button === 2) isRightMouseDown = false;
+            else if (e.button === 0) {
+                if (isLeftMouseDown && isStarted && !isGameOver) fireBall();
+                isLeftMouseDown = false;
+            }
+        });
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('wheel', onMouseWheel);
+        window.addEventListener('contextmenu', (e) => e.preventDefault());
+        window.addEventListener('keydown', (e) => keys[e.key.toLowerCase()] = true);
+        window.addEventListener('keyup', (e) => keys[e.key.toLowerCase()] = false);
+        window.addEventListener('resize', onResize);
+
+        animate();
+    }
+
+    function startGame() {
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('ui').style.display = 'block';
+        document.getElementById('controls-ui').style.display = 'block';
+        document.getElementById('instructions-ingame').style.display = 'block';
+        isStarted = true;
+    }
+
+    function resetGame() {
+        score = 0; combo = 0; energy = 100; isGameOver = false;
+        document.getElementById('game-over').style.display = 'none';
+        updateUI();
+
+        balls.forEach(b => scene.remove(b));
+        ballBodies.forEach(b => world.remove(b));
+        balls = []; ballBodies = [];
+
+        let dominoIdx = 0;
+        wallPositions.forEach(pos => {
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const localX = (c - COLS / 2) * SPACING;
+                    const localY = r * SPACING + SPACING / 2;
+                    const worldPos = new THREE.Vector3(localX, localY, 0).applyAxisAngle(new THREE.Vector3(0,1,0), pos.angle);
+                    
+                    const body = canvasBodies[dominoIdx];
+                    body.position.set(pos.x + worldPos.x, worldPos.y, pos.z + worldPos.z);
+                    body.velocity.set(0, 0, 0);
+                    body.angularVelocity.set(0, 0, 0);
+                    const quat = new CANNON.Quaternion();
+                    quat.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), pos.angle);
+                    body.quaternion.copy(quat);
+                    body.sleep();
+                    dominoIdx++;
+                }
+            }
+        });
+
+        orbs.forEach(orb => {
+            orb.active = false;
+            orb.mesh.material.color.setHex(0x222222);
+            orb.mesh.material.opacity = 0.4;
+            orb.mesh.material.wireframe = true;
+            orb.mesh.scale.set(1, 1, 1);
+            orb.mesh.position.set((Math.random()-0.5)*180, 10 + Math.random()*50, (Math.random()-0.5)*150 - 40);
+        });
+
+        cannonGroup.position.set(0, 0.9, 150);
+        aimPoint.set(0, 0.1);
+    }
+
+    function createBackgroundSpheres() {
+        const count = 300;
+        const colors = [0x00f2fe, 0xff00ff, 0x4facfe];
+        for (let i = 0; i < count; i++) {
+            const mat = new THREE.MeshStandardMaterial({ color: colors[i % 3], emissive: colors[i % 3], emissiveIntensity: 0.8 });
+            const sphere = new THREE.Mesh(new THREE.SphereGeometry(Math.random() * 0.5 + 0.1, 8, 8), mat);
+            sphere.position.set((Math.random() - 0.5) * 1200, Math.random() * 400, (Math.random() - 0.5) * 1200);
+            scene.add(sphere);
+        }
+    }
+
+    function createDominoWall(pos, mat) {
+        for (let r = 0; r < ROWS; r++) {
+            for (let c = 0; c < COLS; c++) {
+                const localX = (c - COLS / 2) * SPACING;
+                const localY = r * SPACING + SPACING / 2;
+                const worldPos = new THREE.Vector3(localX, localY, 0).applyAxisAngle(new THREE.Vector3(0,1,0), pos.angle);
+
+                const colorVal = 0.7 + Math.random() * 0.3;
+                const mesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(SPACING * 0.85, SPACING * 0.95, 0.6),
+                    new THREE.MeshStandardMaterial({ color: new THREE.Color(colorVal, colorVal, colorVal + 0.1) })
+                );
+                mesh.position.set(pos.x + worldPos.x, worldPos.y, pos.z + worldPos.z);
+                mesh.rotation.y = pos.angle;
+                mesh.castShadow = true;
+                scene.add(mesh);
+                canvasParts.push(mesh);
+
+                const body = new CANNON.Body({ mass: 12, material: mat });
+                body.addShape(new CANNON.Box(new CANNON.Vec3(SPACING*0.4, SPACING*0.45, 0.3)));
+                body.position.set(pos.x + worldPos.x, worldPos.y, pos.z + worldPos.z);
+                const quat = new CANNON.Quaternion();
+                quat.setFromAxisAngle(new CANNON.Vec3(0, 1, 0), pos.angle);
+                body.quaternion.copy(quat);
+                body.allowSleep = true;
+                body.sleep();
+                world.addBody(body);
+                canvasBodies.push(body);
+            }
+        }
+    }
+
+    function createTargetOrbs() {
+        const numOrbs = 16;
+        for (let i = 0; i < numOrbs; i++) {
+            const orb = new THREE.Mesh(
+                new THREE.SphereGeometry(3.5, 24, 24),
+                new THREE.MeshStandardMaterial({ color: 0x222222, transparent: true, opacity: 0.4, wireframe: true })
+            );
+            orb.position.set((Math.random()-0.5)*180, 10 + Math.random()*50, (Math.random()-0.5)*150 - 40);
+            scene.add(orb);
+            orbs.push({ mesh: orb, active: false, index: i });
+        }
+    }
+
+    function triggerExplosion(pos) {
+        playExplosionSound();
+        const radius = 35; // 爆発半径を拡大 (25 -> 35) 低重力でより大きく吹き飛ばすため
+        const strength = 1200; // 重力が軽いので力は少し抑える (1800 -> 1200)
+        
+        canvasBodies.forEach(body => {
+            const dist = body.position.distanceTo(pos);
+            if (dist < radius) {
+                body.wakeUp();
+                const diff = body.position.vsub(pos);
+                diff.normalize();
+                const factor = (1 - dist / radius);
+                body.applyImpulse(diff.scale(strength * factor), body.position);
+            }
+        });
+    }
+
+    function onMouseMove(e) {
+        if (!isStarted) return;
+        if (isRightMouseDown) {
+            orbitAngleX -= e.movementX * 0.005;
+            orbitAngleY += e.movementY * 0.005;
+            orbitAngleY = Math.max(0.01, Math.min(1.4, orbitAngleY));
+        } else {
+            const sens = 0.0025;
+            aimPoint.x = Math.max(-1.2, Math.min(1.2, aimPoint.x + e.movementX * sens));
+            aimPoint.y = Math.max(-0.4, Math.min(1.2, aimPoint.y - e.movementY * sens));
+            cannonMesh.rotation.y = -aimPoint.x * 1.5; 
+            cannonMesh.rotation.x = -aimPoint.y * 0.8;
+        }
+    }
+
+    function onMouseWheel(e) {
+        orbitDistance = Math.max(60, Math.min(500, orbitDistance + e.deltaY * 0.2));
+    }
+
+    function fireBall() {
+        if (energy < 10 || isGameOver) return;
+        energy -= 10;
+        playShootSound();
+
+        const ballRadius = 1.5;
+        const mesh = new THREE.Mesh(
+            new THREE.SphereGeometry(ballRadius, 16, 16),
+            new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x00f2fe, emissiveIntensity: 4 })
+        );
+        scene.add(mesh);
+        balls.push(mesh);
+
+        const body = new CANNON.Body({ mass: 60 });
+        body.addShape(new CANNON.Sphere(ballRadius));
+        
+        const shootDirection = new THREE.Vector3(0, 0, -1);
+        shootDirection.applyQuaternion(cannonMesh.getWorldQuaternion(new THREE.Quaternion()));
+        
+        const spawnPos = new THREE.Vector3();
+        cannonMesh.getWorldPosition(spawnPos);
+        spawnPos.add(shootDirection.clone().multiplyScalar(6.0));
+        
+        body.position.copy(spawnPos);
+        // 発射速度を少し調整 (220 -> 180) 低重力では速すぎるとすぐ画面外に消えるため
+        body.velocity.set(shootDirection.x * 180, shootDirection.y * 180, shootDirection.z * 180);
+        
+        body.addEventListener("collide", (e) => {
+            if (e.body.mass === 12) {
+                combo++;
+                score += 100 * combo;
+                if (combo % 5 === 0) playNote(Math.floor(combo / 5), 'triangle', 0.2);
+                updateUI();
+            }
+            
+            orbs.forEach(orb => {
+                if (!orb.active) {
+                    const d = body.position.distanceTo(orb.mesh.position);
+                    if (d < 6.0) {
+                        activateOrb(orb);
+                        triggerExplosion(orb.mesh.position);
+                    }
+                }
+            });
+        });
+        world.addBody(body);
+        ballBodies.push(body);
+        updateUI();
+    }
+
+    function activateOrb(orb) {
+        orb.active = true;
+        orb.mesh.material.color.setHex(0xffaa00);
+        orb.mesh.material.emissive = new THREE.Color(0xffaa00);
+        orb.mesh.material.emissiveIntensity = 2;
+        orb.mesh.material.opacity = 1;
+        orb.mesh.material.wireframe = false;
+        orb.mesh.scale.set(2.0, 2.0, 2.0);
+        score += 50000;
+        playNote(orb.index % 8, 'sine', 0.8);
+        
+        if (orbs.every(o => o.active)) {
+            isGameOver = true;
+            document.getElementById('game-over').style.display = 'flex';
+            document.getElementById('final-score').innerText = Math.floor(score);
+        }
+    }
+
+    function updateUI() {
+        document.getElementById('energy-bar').style.width = energy + "%";
+        document.getElementById('score').innerText = Math.floor(score);
+        document.getElementById('combo').innerText = combo;
+    }
+
+    function onResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        
+        if (isStarted) {
+            world.step(1/60);
+
+            if (!isGameOver) {
+                const speed = 1.2;
+                if (keys['w']) cannonGroup.position.z -= speed;
+                if (keys['s']) cannonGroup.position.z += speed;
+                if (keys['a']) cannonGroup.position.x -= speed;
+                if (keys['d']) cannonGroup.position.x += speed;
+                energy = Math.min(100, energy + 0.4);
+                updateUI();
+            }
+        }
+
+        const camX = cannonGroup.position.x + orbitDistance * Math.sin(orbitAngleX) * Math.cos(orbitAngleY);
+        const camY = cannonGroup.position.y + orbitDistance * Math.sin(orbitAngleY) + 10;
+        const camZ = cannonGroup.position.z + orbitDistance * Math.cos(orbitAngleX) * Math.cos(orbitAngleY);
+        camera.position.lerp(new THREE.Vector3(camX, camY, camZ), 0.1);
+        camera.lookAt(cannonGroup.position.x, 20, cannonGroup.position.z - 40);
+
+        for (let i = 0; i < canvasParts.length; i++) {
+            canvasParts[i].position.copy(canvasBodies[i].position);
+            canvasParts[i].quaternion.copy(canvasBodies[i].quaternion);
+
+            if (isStarted) {
+                orbs.forEach(orb => {
+                    if (!orb.active && canvasParts[i].position.distanceTo(orb.mesh.position) < 6.0) {
+                        activateOrb(orb);
+                        triggerExplosion(orb.mesh.position);
+                    }
+                });
+            }
+        }
+
+        orbs.forEach(orb => {
+            if (orb.active && orb.mesh.scale.x > 1.2) {
+                orb.mesh.scale.multiplyScalar(0.95);
+            }
+        });
+
+        balls.forEach((b, i) => b.position.copy(ballBodies[i].position));
+
+        if (isStarted) {
+            let hasMotion = false;
+            for (let b of world.bodies) {
+                if (b.mass > 0 && b.velocity.length() > 0.8) { // 軽いので静止判定の閾値を下げる (2.0 -> 0.8)
+                    hasMotion = true;
+                    break;
+                }
+            }
+            if (!hasMotion && combo > 0) combo = 0;
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    window.onload = init;
+</script>
+</body>
+</html>
